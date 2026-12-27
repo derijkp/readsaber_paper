@@ -1,0 +1,851 @@
+---
+title: "ReadSABER"
+author: "Jasper Verwilt"
+date: "2025-12-18"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  results = "hide"
+)
+color_palette <- c(
+  "#009E73", # Green
+  "#E69F00", # Orange
+  "#0072B2", # Blue
+  "#CC79A7", # Reddish Purple
+  "#F0E442", # Yellow
+  "#D55E00", # Vermilion
+  "#7570B3", # Violet
+  "#A6761D", # Brown
+  "#66A61E", # Lime Green
+  "#E7298A", # Magenta
+  "#56B4E9", # Sky Blue
+  "#8B4513", # Dark Brown
+  "#1B9E77", # Teal
+  "#7F7F7F",  # Gray
+  "#A6CEE3", # Light Blue
+  "#B15928", # Rust Brown
+  "#6A3D9A", # Deep Purple
+  "#FB9A99", # Salmon
+  "#17BECF" # Cyan
+
+)
+
+library(tidyverse)
+library(readxl)
+library(DescTools)
+library(data.table)
+```
+
+# ReadSABER: read structure annotation for sequencing artifact discovery and quality control
+
+## Results
+
+### ReadSABER detects and quantifies structural elements in sequencing data
+
+ReadSABER annotates sequencing read structures using a user-defined set of expected elements; it determines each read’s constituent elements and reports the abundance of every distinct structure observed (Figure 1A).
+
+First, it annotates all reads with a given set of structural elements (adapters, primers, ...) used in the experiment. To do so, it uses reverse mapping to determine each element's location, provided the sequence covers at least 50% of the annotation sequence by default. Next, one or more further reference FASTA files (typically a genome) can be provided; ReadSABER will locate (potentially spliced) matches to these and annotate hits with a given type (typically transcript for a genome) in the structural overview. Finally, it uses an optional, separate method to detect poly(T) stretches in the reads. Based on these annotations, it condenses each read's structure into a schema comprising a list of strand indications and annotated structural elements. A stretch of unannotated sequence of at least a given minimum number of bases (default 3) is indicated by an N. This results in a read annotation file, a tab-separated-values file with the read names and their schema, as well as additional information such as the read size, a shortened schema (omitting the Ns), and a long schema that includes the size of each element. Optionally, a column showing the sequences of each element can be added. Based on the read annotation file, ReadSABER generates a summary file by grouping reads by schema and including the number of reads with that structure and their percentage in the dataset. It also includes the average, Q1, and Q3 of read size for reads with this schema. The summary is sorted by abundance, with the most abundant schemas at the top, making it easy to check whether the most common structures are expected or if there are highly abundant artifacts. In addition to these tab-separated files, ReadSABER automatically generates publication-ready figures showing the most abundant read schemas. Thus, ReadSABER provides an easily interpretable, general and detailed overview of sequencing-read structure.
+
+### ReadSABER robustly and accurately detects the read structure of simulated long reads
+
+```{r load-badread, include=FALSE}
+dir <- "badread/output/"
+files <- list.files(dir, pattern = "(pacbio|nanopore)[0-9]{4}_shortsummary\\.tsv$")
+badread <- tibble()
+for (file in files) {
+  badread <- rbind(badread,
+                   read_tsv(paste0(dir, file)) %>% mutate(sequencing = str_extract(file, "nanopore|pacbio") ,
+                                                          version = str_extract(file, "20[12][01638]")))
+}
+
+dir <- "badread/quality/"
+files <- list.files(dir, pattern = "\\.filtered\\.quality\\.tsv$")
+quality_badread <- tibble()
+for (file in files) {
+  quality_badread <- rbind(quality_badread,
+                   read_tsv(paste0(dir, file), col_names = FALSE) %>% mutate(sequencing = str_extract(file, "nanopore|pacbio") ,
+                                                          version = str_extract(file, "20[12][01638]")))
+}
+
+dir <- "badread/output/"
+files <- list.files(dir, pattern = "^(pacbio|nanopore)[0-9]{4}\\.tsv$")
+badread_reads <- tibble()
+for (file in files) {
+  badread_reads <- rbind(badread_reads,
+                   read_tsv(paste0(dir, file)) %>% mutate(sequencing = str_extract(file, "nanopore|pacbio") ,
+                                                          version = str_extract(file, "20[12][01638]")))
+}
+```
+
+To test ReadSABER's capacity to detect library elements in long-read sequencing data, we simulated reads of varying quality from ONT and PacBio using Badread (Wick, 2019), then ran ReadSABER without polyA detection. On average, ReadSABER detects the expected read structure (+ start ~ transcript + end, in this case) in 92.67% and 92.40% of ONT and PacBio reads, respectively (Figure 1B).
+
+**Figure 1B**
+
+```{r Figure1B}
+badread %>%
+  mutate(shortschema = ifelse(shortschema %in% c("+ start ~ transcript + end", "~ transcript + end", "+ start ~ transcript", "~ transcript", "+ start + end"), shortschema, "other"),
+         sequencing = ifelse(sequencing == "pacbio", "PacBio", "ONT")) %>%
+  filter(!is.na(shortschema), 
+         version != "current") %>%
+  group_by(shortschema, sequencing, version) %>%
+  summarise(percent = sum(percent) / 100) %>%
+  ungroup() %>%
+  ggplot(aes(version, percent, fill = shortschema)) +
+  geom_bar(stat = "identity") + 
+  coord_polar(theta = "y") + 
+  facet_wrap(~ sequencing, scale = "free_x") +
+  theme_void() +
+  theme(strip.text = element_blank(),
+        legend.title = element_blank(), 
+        legend.position = "top", 
+        legend.text = element_text(size = 20)) +
+  xlab("") +
+  ylab("percentage of reads\n") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_manual(values = color_palette) 
+
+```
+
+In the ONT data, ReadSABER detected nearly identical percentages of this structure across all versions, whereas the percentage varied widely in the PacBio data (89.5% in 2016 vs. 95.3% in 2021).
+```{r badread-statistics}
+badread %>%
+  mutate(shortschema = ifelse(shortschema == "+ start ~ transcript + end", "both primers and transcript", 
+                              ifelse(shortschema == "+ start + end", "both primers, no transcript", 
+                                     ifelse(shortschema %in% c("+ start", "+ end", "+ start ~ transcript", "~ transcript + end"), "one primer", "other"))),
+         sequencing = ifelse(sequencing == "pacbio", "PacBio", "ONT")) %>%
+  mutate(shortschema = factor(shortschema, levels = c("other", "one primer", "both primers, no transcript", "both primers and transcript"))) %>%
+  group_by(shortschema, sequencing, version) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  filter(shortschema != "other") %>%
+  group_by(shortschema, sequencing, version) %>%
+  summarise(avg_percentage = mean(percent)) %>%
+  ungroup()
+```
+
+
+This suggests that for older versions of long-read technologies, ReadSABER’s ability to detect the expected read structure using its standard settings is lowered. Indeed, we find that this is especially true for its ability to detect primer sequences that present as an overrepresentation of + start ~ transcript or ~ transcript + end structures (Supplemental Figure 1A-B).
+
+```{r prepare_badread, include=FALSE}
+reads_with_quality <- badread_reads %>%
+  arrange(sequencing, version, rname) %>%
+  cbind(quality_badread %>%
+  arrange(sequencing, version, X1) %>%
+    dplyr::select(X3))
+```
+
+**Supplemental Figure 1A**
+
+```{r supplemental-figure-1A}
+reads_with_quality %>%
+  mutate(quality_round = round(X3)) %>%
+  group_by(shortschema, sequencing, version, quality_round) %>%
+  summarise(n = n()) %>%
+  ungroup() %>%
+  group_by(sequencing, version, quality_round) %>%
+  mutate(fraction = n / sum(n)) %>%
+  filter(shortschema %in% c("+ start ~ transcript + end", "~ transcript + end", "+ start ~ transcript", "~ transcript", "+ start + end", "+ end", "+ start")) %>%
+  mutate(primers = ifelse(shortschema %in% c("+ start ~ transcript + end", "+ start + end"), "both primers", 
+                          ifelse(shortschema %in% c("+ start", "+ end", "+ start ~ transcript", "~ transcript + end"), "one primer", "no primers")))  %>%
+  ggplot(aes(quality_round, fraction, fill = primers)) +
+  geom_bar(stat = "identity") + 
+  facet_wrap(~paste0(sequencing, " ", version), 
+             scales = "free_y") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 10), 
+        axis.title.y = element_text( size = 13),
+        legend.title = element_blank(), 
+        legend.text = element_text(size = 13),
+        legend.position = c(0.85, 0.25),
+        plot.margin=grid::unit(c(0,0,0,20), "mm")) +
+  scale_fill_manual(values = color_palette[2:5]) +
+  xlab("\nread quality (Q-score)") + 
+  ylab("percentage of reads\n") +
+  scale_y_continuous(labels = scales::percent)
+```
+
+**Supplemental Figure 1B**
+
+```{r supplemental-figure-1B}
+reads_with_quality %>%
+  filter(shortschema %in% c("+ start ~ transcript + end", "~ transcript + end", "+ start ~ transcript", "~ transcript", "+ start + end", "+ end", "+ start")) %>%
+  ggplot(aes(shortschema, X3)) +
+  geom_boxplot(
+  ) +
+  facet_wrap(~paste0(sequencing, " ", version), 
+             scales = "free") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 10), 
+        axis.title.y = element_text( size = 13),
+        legend.title = element_blank(), 
+        legend.text = element_text(size = 10),
+        plot.margin=grid::unit(c(0,0,0,20), "mm")) +
+  xlab("") +
+  ylab("read quality (Q-score)\n")
+
+```
+
+In addition, there is a clear increase in ReadSABER’s performance with increasing Q-score (Supplemental Figure 1A). This observation also generalizes to detecting the insert's genetic origin. For these simulated datasets, ReadSABER detects the insert in 99.2% of reads, missing only very short inserts, especially at low quality (Supplemental Figure 1C).
+
+**Supplemental Figure 1C**
+
+```{r supplemental-figure-1C}
+reads_with_quality %>%
+  mutate(insertsize = round((readsize - 63) / 50) * 50,
+         quality = round(X3),
+         transcript_found = factor(ifelse(grepl("transcript", schema), "transcript found", "no transcript found"), 
+                                   levels = c("transcript found", "no transcript found"))) %>%
+  group_by(sequencing, version, insertsize, quality) %>%
+  summarise(`percentage of reads with\ndetected transcript (%)\n` = sum(transcript_found == "transcript found") / n() * 100) %>%
+  ggplot(aes(insertsize, quality, fill = `percentage of reads with\ndetected transcript (%)\n`))  +
+  geom_tile() +
+  facet_wrap(~paste0(sequencing, " ", version), scales = "free_x") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 10), 
+        axis.title = element_text( size = 13),
+        legend.title = element_text( size = 13), 
+        legend.text = element_text(size = 13), 
+        legend.position = c(0.85, 0.25),
+        plot.margin=grid::unit(c(0,0,0,20), "mm")) +
+  scale_fill_gradient(low = color_palette[6], high = color_palette[1]) +
+  xlab("\ninsert size (bp)") + 
+  ylab("read quality (Q-score)\n") 
+
+```
+
+```{r badread-transcript-statistics}
+badread %>%
+  mutate(shortschema = ifelse(grepl("~ transcript", shortschema), "transcript found", "other"),
+         sequencing = ifelse(sequencing == "pacbio", "PacBio", "ONT")) %>%
+  group_by(shortschema, sequencing, version) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  filter(shortschema != "other") %>%
+  group_by(shortschema, sequencing, version) %>%
+  summarise(avg_percentage = mean(percent)) %>%
+  ungroup()
+
+```
+
+Thus, ReadSABER accurately detects read structures in simulated long-read sequencing reads of different technologies and releases.
+
+### ReadSABER improves artifact detection over existing tools for the detection of specific artifacts
+
+While ReadSABER distinguishes itself from other tools by providing a detailed overview of the read structure in a generic, unbiased approach, other software exists that specifically detects and removes TSO-TSO artifacts or Read1-Read1 artifacts. Primarily intended to infer read strandedness, Restrander (Schuster, Ritchie, and Gouil 2023) also tags reads as TSO-TSO or Read1-Read1 (RTP-RTP here) artifacts. The long-read RNA sequencing datasets used to test Restrander in its manuscript provide an opportunity to test how well ReadSABER can detect specific TSO-TSO artifacts in real data compared to Restrander.  We excluded the publicly available PCB109 data after determining it was already adapter-trimmed (as shown by the extremely low number of artifacts in the original manuscript) and the Nab-seq data since the TSO and RTP sequences are identical.
+
+We ran both Restrander and ReadSABER on the full datasets and compared the results at the read level. As ReadSABER detects a variety of schemas, we assigned reads to a limited number of categories based on their schemas for this comparison: “complex_concat” for reads with at least 2 different transcripts concatenated in a variety of ways, “complex_multi” for reads with more than 2 TSO sequences (typically direct concatemers without transcript), “TSO-TSO” for reads with 2 TSO sequences in opposite orientation as expected for the classical TSO-TSO artefact, “known” for reads where a transcript was detected with only one TSO and “unknown” for reads without transcript.
+
+```{r prepare-restrander-comparison, include=FALSE}
+samples <- c("sc_ont", "PCB111")
+base_dir <- "restrander_comparison/output/"
+
+readstrander <- map_dfr(samples, function(s) {
+  f <- file.path(base_dir, s, paste0("compar-", s, ".tsv.zst"))
+
+  fread(cmd = paste("zstd -dc", shQuote(f)), sep = "\t") %>%
+    mutate(sample = s)
+}) %>%
+  as_tibble()
+
+order <- c("+ RTP ~ transcript - TSO", "+ TSO ~ transcript - RTP", "+ RTP ~ transcript - RTP", "+ TSO ~ transcript - TSO", "+ TSO ~ transcript", "~ transcript - TSO", "+ RTP ~ transcript", "~ transcript - RTP","+ RTP - TSO", "+ TSO - RTP", "~ transcript", "no schema")
+readstrander_clean <- readstrander %>%
+  mutate(restrander = ifelse(restrander == "", "stranded", restrander)) %>%
+  mutate(readsaber = ifelse(shortschema == "", "no schema", shortschema),
+         restrander = factor(restrander, levels = c("stranded", "unstranded", "RTP-RTP", "TSO-TSO")),
+         sample = ifelse(sample == "sc_ont", "single-cell ONT", "PCB111")) %>%
+  group_by(sample, readsaber, restrander) %>%
+  summarise(`number of reads\n` = n()) %>%
+  ungroup() %>%
+  group_by(sample, restrander) %>%
+  mutate(fr = `number of reads\n` / sum(`number of reads\n`),
+         total = sum(`number of reads\n`),
+         n_readsaber = length(unique(readsaber))) %>%
+  ungroup() %>%
+  mutate(readsaber = factor(readsaber, levels = order))
+
+# how well do both analyses compare? 
+
+color <- c(color_palette <- c(
+  "#009E73", # Green
+  "#59C0A4", # Light Green
+  "#D55E00", # Vermilion
+  "#0072B2", # Blue
+  "#CC79A7", # Reddish Purple
+  "#DEA8C6", # Light Reddish Purple
+  "#F0E442", # Yellow
+  "#F5ED84", # Light Yellow
+  "#7570B3", # Purple
+  '#E7DDFF', # Light Purple
+  "#E69F00", # Orange
+  "#7b002C"
+))
+
+```
+
+As an independent verification of the presence of 2 TSO sequences in a read, we used a full dynamic programming search (FDPmap) guaranteed to find all matches above a given alignment score. We determined the cut-off alignment score using a target-decoy approach with a shuffled TSO as the decoy (see Supplemental Methods). TSO-TSO calls are supported by FDPmap if it found at least 2 TSO matches in the read. Calls not supported by FDPmap are likely false positives due to random matches. Of the reads classified as TSO-TSO artifacts by either ReadSABER or Restrander, 54.4% and 42.6% were identified by both tools in the PCB111 and single-cell ONT datasets, respectively, and practically all these are also supported by FDPmap (Figure 1C).
+
+**Figure 1C**
+
+```{r figure1c}
+compar <-read_tsv("restrander_comparison/output/PCB111/overview_full_wunstranded-PCB111.tsv") %>%
+  rbind(read_tsv("restrander_comparison/output/sc_ont/overview_full_wunstranded-sc_ont.tsv"))
+
+color <- c(
+  "Both: TSO-TSO"                     = "#0072B2",
+  "Restrander: stranded"              = "#C5C5C5",
+  "Restrander: unstranded"            = "#7570B3",
+  "Restrander: RTP-RTP"               = "#A6761D",
+  "ReadSABER: known"                  = "#009E73",
+  "ReadSABER: unknown"                = "#7F7F7F",
+  "ReadSABER: RTP-RTP"                = "#D55E00",
+  "ReadSABER: complex_concat"         = "#CC79A7",
+  "ReadSABER: complex_multi"          = "#E69F00"
+)
+
+df_plot <- compar %>%
+  mutate(restrander = ifelse(is.na(restrander_wunstranded) | restrander_wunstranded == "NA",
+                             "stranded", restrander_wunstranded),
+         dataset = ifelse(dataset == "sc_ont",
+                          "single-cell ONT", dataset)) %>%
+  filter(readsaber == "TSO-TSO" |
+         restrander == "TSO-TSO") %>%
+  mutate(agreement = case_when(
+           readsaber == "TSO-TSO" & restrander == "TSO-TSO" ~ "Both",
+           readsaber == "TSO-TSO" ~ "ReadSABER only",
+           restrander == "TSO-TSO" ~ "Restrander only"
+         ),
+         other_call = case_when(
+           agreement == "Both" ~ "Both: TSO-TSO",
+           agreement == "ReadSABER only" ~ paste0("Restrander: ", restrander),
+           agreement == "Restrander only" ~ paste0("ReadSABER: ", readsaber)
+         ),
+         agreement = factor(agreement,
+                            levels = c("Restrander only",
+                                       "ReadSABER only",
+                                       "Both")),
+         fdpmap_tso = factor(fdpmap_tso,
+                             levels = c("2tso", "0or1tso"),
+                             labels = c("FDPmap: 2 TSO",
+                                        "FDPmap: 0 or 1 TSO")),
+         other_call = factor(other_call,
+                             levels = names(color))) %>%
+  group_by(dataset, fdpmap_tso, agreement, other_call) %>%
+  summarise(count = sum(count), .groups = "drop") %>%
+  group_by(dataset) %>%
+  mutate(fr = count / sum(count)) %>%
+  ungroup()
+
+df_labels <- df_plot %>%
+  group_by(dataset, fdpmap_tso, agreement) %>%
+  summarise(count = sum(count),
+            fr = sum(fr),
+            .groups = "drop") %>%
+  mutate(label = paste0(scales::comma(count),
+                        " (",
+                        scales::percent(fr, accuracy = 0.1),
+                        ")"))
+
+df_plot %>%
+  ggplot(aes(agreement, fr, fill = other_call)) +
+  geom_bar(stat = "identity",
+           color = "black",
+           linewidth = 0.25,
+           width = 0.75) +
+  geom_text(data = df_labels,
+            aes(x = agreement,
+                y = fr,
+                label = label),
+            inherit.aes = FALSE,
+            hjust = -0.1,
+            size = 3) +
+  coord_flip(clip = "off") +
+  facet_grid(dataset ~ fdpmap_tso) +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 11),
+        axis.text.y = element_text(size = 11),
+        axis.title = element_text(size = 13),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 10),
+        legend.position = "top",
+        legend.key.size = unit(0.5, "cm"),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_blank(),
+        panel.spacing = unit(1, "cm"),
+        plot.margin = margin(10, 30, 10, 10)) +
+  scale_fill_manual(
+    values = color,
+    breaks = names(color),
+    guide = guide_legend(ncol = 3, byrow = TRUE)
+  ) +
+  scale_y_continuous(labels = scales::percent,
+                     breaks = seq(0, 0.6, 0.2),
+                     expand = expansion(mult = c(0, 0.35))) +
+  xlab("") +
+  ylab("\npercentage of reads called TSO-TSO by either tool")
+```
+
+Despite using a less sensitive alignment algorithm and more stringent filtering, a substantial number of reads are called TSO-TSO uniquely by ReadSABER (5.7% and 16%, respectively). Almost all of these are supported by FDPmap. These are likely missed by Restrander because it limits its more sensitive search to the first 200 and 2000 bases for the first and second TSO/RTP, respectively. Consequently, Restrander detects remarkably few TSO-TSO artifacts longer than 2000 base pairs (Supplemental Figure 2A).
+
+**Supplemental Figure 2A**
+
+```{r supplemental-figure-2A}
+readsaber %>%
+  mutate(list_schema = str_split(schema2, " [~\\-\\+] ")) %>%
+  dplyr::select(rname, sample, readsize, shortschema, list_schema) %>%
+  unnest(list_schema) %>%
+  mutate(l = str_extract(list_schema, "[0-9]+")) %>%
+  group_by(rname) %>%
+  mutate(start_pos = cumsum(c(0,l[1:n() - 1])),
+         end_pos = cumsum(l)) %>%
+  filter(shortschema == "+ TSO ~ transcript - TSO", 
+         grepl("TSO", list_schema))  %>%
+  group_by(rname, sample, shortschema) %>%
+  summarise(start_pos = start_pos[2],
+            end_pos = end_pos[2]) %>%
+  ungroup() %>%
+  left_join(restrander %>% mutate(rname = str_remove(rname, "^@"))) %>%
+  mutate(start_round = round(start_pos / 50) * 50, 
+         end_round = round(end_pos / 50) * 50) %>%
+  group_by(end_round, shortschema, restrander) %>%
+  summarise(n = n()) %>%
+  ungroup() %>%
+  group_by(end_round, shortschema) %>%
+  mutate(fr = n / sum(n),
+         total = sum(n)) %>%
+  ungroup() %>%
+  filter(restrander == "TSO-TSO", 
+         total >= 5) %>%
+  ggplot(aes(end_round, fr)) +
+  geom_vline(xintercept = 2000, 
+             linewidth = 1.5, 
+             linetype = "dashed") +
+  geom_point() +
+  geom_line(alpha = 0.2) +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13),
+        axis.text.y = element_text(size = 13), 
+        axis.title = element_text( size = 13),
+        legend.position = "none") +
+  xlab("\nend position of second TSO in read (bp)") + 
+  ylab("percentage of ReadSABER + TSO ~ transcript - TSO\ndetected by Restrander") +
+  scale_y_continuous(labels = scales::percent)
+
+readsaber %>%
+  mutate(list_schema = str_split(schema2, " [~\\-\\+] ")) %>%
+  dplyr::select(rname, sample, readsize, shortschema, list_schema) %>%
+  unnest(list_schema) %>%
+  mutate(l = str_extract(list_schema, "[0-9]+")) %>%
+  group_by(rname) %>%
+  mutate(start_pos = cumsum(c(0,l[1:n() - 1])),
+         end_pos = cumsum(l)) %>%
+  filter(shortschema == "+ TSO ~ transcript - TSO", 
+         grepl("TSO", list_schema))  %>%
+  group_by(rname, sample, shortschema) %>%
+  summarise(start_pos = start_pos[2],
+            end_pos = end_pos[2]) %>%
+  ungroup() %>%
+  left_join(restrander %>% mutate(rname = str_remove(rname, "^@"))) %>%
+  mutate(pos = end_pos >= 2000) %>%
+  group_by(pos, shortschema, restrander) %>%
+  summarise(n = n()) %>%
+  ungroup() %>%
+  group_by(pos, shortschema) %>%
+  mutate(fr = n / sum(n),
+         total = sum(n)) %>%
+  ungroup() %>%
+  ggplot(aes(TRUE, fr, fill = restrander)) +
+  geom_bar(stat = "identity") +
+  coord_polar(theta = "y") +
+  facet_wrap(~ pos) +
+  theme_void() +
+  theme(strip.text = element_blank(),
+        legend.title = element_blank(), 
+        legend.position = "top", 
+        legend.text = element_text(size = 10)) +
+  scale_fill_manual(values = color_palette)
+```
+
+A substantially larger number of reads (39.8% and 41%) are called TSO-TSO exclusively by Restrander. However, only a small portion of these is supported by FDPmap (6.4% and 13.9% of the total), the rest being likely false positives due to low-quality random matches. Furthermore, among the FDPmap-supported TSO-TSO calls identified by Restrander alone, ReadSABER classified 40.7% and 38.6% as complex read structures.
+
+Going beyond simple artifact detection, ReadSABER provides detailed read schemas, enabling deeper scrutiny of sequencing-artifact structure (Supplemental Figure 2B).
+
+**Supplemental Figure 2B**
+
+```{r supplemental-figure-2B}
+readstrander_clean  %>%
+  ggplot(aes(restrander, fr)) +
+  geom_bar(aes(fill = readsaber), stat = "identity", col = "black") +
+  geom_text(data = . %>% dplyr::select(sample, restrander, total, n_readsaber) %>% unique(), aes(label = paste0("\n", total, "\n", n_readsaber), x = restrander, y = 1.1), size = 3) +
+  theme(legend.position = "none") +
+  facet_wrap(~ sample) +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 13), 
+        axis.title = element_text( size = 13), 
+        legend.key.size = unit(0.5, "cm")) +
+  xlab("\nRestrander category") + 
+  ylab("percentage of reads\n") +
+  scale_fill_manual(values = c(color_palette, rep("white", times = 10000000)),
+                  breaks = levels(readstrander_clean$readsaber)) +
+  scale_y_continuous(labels = scales::percent, 
+                     breaks = c(0, 0.25, 0.50, 0.75, 1)) 
+
+```
+
+In the single-cell data analyzed in the Restrander manuscript, for example, ReadSABER analysis of reads classified as unstranded by Restrander showed that 73.7% do not contain a mouse genetic sequence or any primers. In addition, we note that for the PCB111 data, 79.3% of reads left unstranded by Restrander show a ReadSABER shortschema of “~ transcript – TSO”, indicating that the absence of an RTP primer (and likely poly(A) sequence) causes Restrander’s classification. Restrander’s TSO-TSO and RTP-RTP artifact reads follow a complex series of schemas; in the single-cell data, for example, ReadSABER detects 5253 and 10 586 unique shortschemas in reads marked by Restrander as RTP-RTP and TSO-TSO, respectively, showing the sizeable complexity in artifacts hidden by conventional artifact classifiers. Together, these results suggest that ReadSABER achieves comparable detection of FDPmap-supported TSO-TSO artifacts while potentially reducing false-positive artifact calls and providing a more detailed characterization of complex artifactual read structures. In addition, ReadSABER not only improves simple artifact calling but also provides artifact details vital to appropriate scrutiny of protocol and sequencing quality.
+
+### ReadSABER confirms TSO-TSO depletion in experimental long-read techniques that use artifact removal strategies
+
+To validate ReadSABER’s real-world performance, we used real-world datasets from experimental techniques removing specific simple artifacts. ScTaILoR-seq is a recently published method for TSO removal and target enrichment during single-cell long-read ONT sequencing (Byrne et al. 2024). We checked if ReadSABER could detect a significant decrease in TSO-TSO artifacts between the normal protocol and scTaILoR-seq sequencing data (Figure 2A).
+
+```{r load-byrne, include=FALSE}
+byrne_info <- read_xlsx("additional_material/byrne.xlsx")
+dir <- "byrne/output/"
+files <- list.files(dir, pattern = "^SRR[0-9]+_shortsummary\\.tsv$")
+byrne <- tibble()
+for (file in files) {
+  byrne <- rbind(byrne,
+                   read_tsv(paste0(dir, file)) %>% mutate(sample = str_extract(file, "SRR[0-9]+")))
+}
+```
+
+**Figure 2A**
+
+```{r figure2a}
+color <- c(color_palette <- c(
+  "#009E73", # Green
+  "#59C0A4", # Light Green
+  "#0072B2", # Blue
+  "#CC79A7", # Reddish Purple
+  "#DEA8C6", # Light Reddish Purple
+  "#F0E442", # Yellow
+  "#F5ED84", # Light Yellow
+  "#E69F00", # Orange
+  "gray"
+))
+
+order <- c("+ TSO ~ transcript - RTP", 
+           "+ RTP ~ transcript - TSO",
+           "+ TSO ~ transcript - TSO", 
+           "+ TSO ~ transcript", 
+           "~ transcript - TSO", 
+           "+ RTP ~ transcript",
+           "~ transcript - RTP", 
+           "~ transcript",
+           "other < 3%")
+
+byrne %>%
+  left_join(byrne_info) %>%
+  mutate(shortschema = ifelse(percent > 3, shortschema, "other < 3%")) %>%
+  group_by(sample, name, group, shortschema) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  group_by(shortschema) %>%
+  mutate(avg_percent = mean(percent)) %>%
+  ungroup() %>%
+  arrange(desc(avg_percent)) %>%
+  mutate(shortschema = factor(shortschema, levels = order)) %>%
+  ggplot(aes(name, percent / 100, fill = shortschema)) +
+  geom_bar(stat = "identity") +
+  facet_wrap(~ group, scales = "free_x") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 10), 
+        axis.title.y = element_text( size = 13),
+        legend.title = element_blank(), 
+        legend.text = element_text(size = 10),
+        plot.margin=grid::unit(c(0,0,0,20), "mm")) +
+  scale_fill_manual(values = color_palette) +
+  xlab("") + 
+  ylab("percentage of reads\n") +
+  scale_y_continuous(labels = scales::percent)
+
+byrne %>%
+  left_join(byrne_info) %>%
+  mutate(shortschema = ifelse(percent > 1, shortschema, "other < 3%")) %>%
+  group_by(sample, name, group, shortschema) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  mutate(artifact = ifelse(grepl("AM", group), "AM", "no AM")) %>%
+  filter(shortschema == "+ TSO ~ transcript - RTP" | shortschema == "+ RTP ~ transcript - TSO") %>%
+  group_by(artifact, name, group) %>%
+  summarise(percent = sum(percent)) %>%
+  group_by(artifact, group) %>%
+  summarise(avg_percent = mean(percent),
+            stdev_percent = sd(percent)) %>%
+  ungroup()
+```
+
+In scTaILoR-seq data from ovarian cancer cell lines (targeted and untargeted) without any artifact-removal step, ReadSABER found an average of 10.91% (sd. 0.925%, n = 5) strict TSO-TSO artifacts (defined as a short schema equal to - TSO ~ transcript + TSO). After artifact removal, however, ReadSABER detected no strict TSO-TSO artifacts, indicating that the scTaILoR-seq protocol completely removed TSO-TSO artifacts, consistent with the authors’ results. Next, we tested ReadSABER's ability to detect TSO artifact removal in another artifact-removal protocol, HIT-scISOseq (Shi et al. 2023). Since HIT-scISOseq (with artifact removal) and Linked-scISOseq (without artifact removal) include a step that ligates library fragments, the read schemas contain many concatemers. Therefore, we regard reads containing a TSO-TSO subread as artifactual. Shi et al. compared their approach with ScISOr-Seq (Gupta et al. 2018), a method without fragment ligation, so we align our artifact-counting approach with ScISOr-Seq. Using TSO-TSO subread worst-case definition, ReadSABER detects an average of 36.95% (sd. 1.89%, n = 2), 57.98% (n = 1), and 6.30% (sd. 0.26%, n = 2) read containing strict TSO-TSO artifacts (schemas containing “- TSO ~ transcript + TSO”) and 0.38% (sd. 0.06%, n = 2), 0.55% (n = 1), and 4.86% (sd. 0.25%, n = 2) reads containing strict Read1-Read1 artifacts (schemas containing “+ Read1 ~ transcript – Read1”) for ScISOr-Seq, Linked-scISOseq, and HIT-scISOseq, respectively (Figure 2B).
+
+```{r load-shi, include=FALSE}
+shi_info <- read_xlsx("additional_material/shi.xlsx")
+dir <- "shi/output/"
+files <- list.files(dir, pattern = "^CRR[0-9]+_shortsummary\\.tsv$")
+shi <- tibble()
+for (file in files) {
+  shi <- rbind(shi,
+                   read_tsv(paste0(dir, file)) %>% mutate(sample = str_extract(file, "CRR[0-9]+")))
+}
+```
+
+**Figure 2B**
+
+```{r figure2b}
+shi %>%
+  left_join(shi_info) %>%
+  mutate(artifact = ifelse(grepl("\\+ TSO ~ transcript - TSO", shortschema), "contains TSO-TSO", 
+                           ifelse(grepl("\\+ RTP ~ transcript - RTP", shortschema), "contains RTP-RTP", "other")),
+         inserts = str_count(shortschema, "transcript"), 
+         group = factor(group, levels = c("ScISOr-Seq", "Linked-scISOseq", "HIT-scISOseq"))) %>%
+  filter(artifact != "other") %>%
+  group_by(artifact, name, group) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  ggplot(aes(name, percent / 100, fill = artifact)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  facet_wrap(~ group, scales = "free_x") +
+  theme_minimal() +
+  theme(strip.text = element_text(face = "bold", size = 10),
+        axis.text.x = element_text(size = 13, hjust = 1, angle = 45),
+        axis.text.y = element_text(size = 10), 
+        axis.title.y = element_text(size = 13),
+        legend.title = element_blank(), 
+        legend.text = element_text(size = 10),
+        legend.position = "top") +
+  scale_fill_manual(values = color_palette) +
+  xlab("") + 
+  ylab("percentage of reads\n") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_manual(values = c("#D55E00", "#0072B2"))
+
+
+
+shi %>%
+  left_join(shi_info) %>%
+  mutate(artifact = ifelse(grepl("\\+ TSO ~ transcript - TSO", shortschema), "contains TSO-TSO", 
+                           ifelse(grepl("\\+ RTP ~ transcript - RTP", shortschema), "contains RTP-RTP", "other")),
+         inserts = str_count(shortschema, "transcript"), 
+         group = factor(group, levels = c("ScISOr-Seq", "Linked-scISOseq", "HIT-scISOseq"))) %>%
+  filter(artifact != "other") %>%
+  group_by(artifact, name, group) %>%
+  summarise(percent = sum(percent)) %>%
+  ungroup() %>%
+  group_by(artifact, group) %>%
+  summarise(avg_percent = mean(percent),
+            stdev_percent = sd(percent))
+```
+
+Therefore, ReadSABER confirms the stark reduction in artifactual TSO-TSO reads in HIT-scISOseq compared to ScISOr-Seq, as observed by Shi et al. Linked-scISOseq shows more partly artifactual reads, which we hypothesize is due to the ligation step, as mentioned. So, ReadSABER accurately detects the projected artifact removal in artifact-depletion protocols.
+
+### ReadSABER reveals unexpected artifacts in public single-nucleus RNA-seq data
+
+In the ReadSABER analysis of TSO-TSO artifacts, we noticed that, while removing TSO-TSO artifacts, the improved methods also show an increased presence of other artifacts. HIT-scISOseq, for example, generates more artifactual reads containing Read1-Read1 than other approaches, possibly due to preferential biotin enrichment. We explored unrecognized artifacts in other long-read single-cell and single-nucleus RNA sequencing datasets where the presence of TSO-TSO and/or Read1-Read1 artifacts was not reported. We used the recent review by Wen and Tang (Wen and Tang 2026) to guide our dataset selection. We downloaded data from five 10X long-read studies (Gupta et al. 2018, Singh et al. 2019, Hardwick et al. 2022, Joglekar et al. 2024) (we divided Joglekar et al. into two studies as the manuscript discusses two different library preparation methods). We ran ReadSABER using primer annotations for 10X primers and investigated and compared their schemas (Figure 2C).
+
+```{r load-public-data, include=FALSE}
+sc_compare <- read_tsv("additional_material/public_data_comparison.tsv")
+```
+
+**Figure 2C**
+
+```{r figure2c}
+order <- c(" TSO transcript Read1", " Read1 transcript TSO", " Read1 transcript Read1", " TSO transcript TSO", " TSO transcript", " transcript TSO", " transcript Read1", " Read1 transcript", " transcript", " no schema", " other")
+color <- c(color_palette <- c(
+  "#009E73", # Green
+  "#59C0A4", # Light Green
+  "#D55E00", # Vermilion
+  "#0072B2", # Blue
+  "#CC79A7", # Reddish Purple
+  "#DEA8C6", # Light Reddish Purple
+  "#F0E442", # Yellow
+  "#F5ED84", # Light Yellow
+  "#E69F00", # Orange
+
+  "#7570B3", # Purple
+  "gray"
+))
+
+sc_compare <- sc_compare %>%
+  filter(type == "10X") %>%
+  mutate(shortschema = str_replace_all(shortschema, " *\\+| *-| *~", "")) %>%
+  group_by(sample, study, type, shortschema) %>%
+  summarise(percent = sum(percent), 
+            count = sum(count)) %>%
+  ungroup() %>%
+  group_by(study, type) %>%
+  complete(
+    sample,
+    shortschema,
+    fill = list(
+      count = 0,
+      percent = 0
+    )
+  ) %>%
+  ungroup()
+
+sc_compare %>%
+  group_by(study, type, shortschema) %>%
+  summarise(avg_percent = mean(percent)) %>%
+  ungroup() %>%
+  arrange(desc(avg_percent)) %>%
+  group_by(study, type) %>%
+  mutate(rank = 1:n()) %>%
+  ungroup() %>%
+  group_by(shortschema) %>%
+  mutate(shortschema = ifelse(is.na(shortschema), " no schema", shortschema)) %>%
+  mutate(shortschema = ifelse(shortschema %in% order, shortschema," other")) %>%
+  ungroup() %>%
+  group_by(study, type, shortschema) %>%
+  summarise(avg_percent = sum(avg_percent)) %>%
+  ungroup() %>%
+  group_by(shortschema) %>%
+  mutate(avg_avg_percent = mean(avg_percent)) %>%
+  ungroup() %>%
+  arrange(desc(avg_avg_percent)) %>%
+  mutate(shortschema = factor(shortschema, levels = order)) %>%
+  ggplot(aes(study, avg_percent / 100, fill = shortschema)) + 
+  geom_bar(stat = "identity") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13),
+        axis.text.y = element_text(size = 13), 
+        axis.title = element_text( size = 13), 
+        legend.title = element_blank(), 
+        legend.key.size = unit(0.5, "cm")) +
+    scale_y_continuous(labels = scales::percent) +
+  xlab("") + 
+  ylab("percentage of reads\n") +
+  scale_fill_manual(values = color)
+
+
+sc_compare %>%
+  group_by(study, shortschema) %>%
+  summarise(percent = mean(percent)) %>%
+  arrange(desc(percent))
+```
+
+We find that Read1-Read1 artifacts are prominent in a subset of protocols (studies 1, 2, and 5) that rely on linear amplification using a Read1 primer-targeting primer to select against TSO-TSO artifacts. While this approach selects against TSO-TSO artifacts, it likely also exponentially amplifies Read1-Read1 artifacts generated before or during amplification, possibly resulting in the elevated percentage noted. Thus, ReadSABER can detect unreported read structures in public data and highlights the importance of investigating read structures after sequencing as part of quality control in complex library-preparation protocols.
+
+### ReadSABER application in short-read sequencing and general QC
+
+The generic nature of ReadSABER also allows its application in short-read sequencing and detecting different artifacts. We analyzed short-read data from a study analyzing marked read loss after pre‐processing in small RNA sequencing (Maqueda et al. 2023). Using methods like electropherogram peak analysis and overrepresentation analysis the authors diagnosed the problem as mainly caused by adapter-dimers and developed a specific method for detecting and quantifying adapter dimer percentages.
+
+We performed a ReadSABER analysis on all samples with settings for short-read sequencing and annotated "rRNA sequences" separately from regular "transcripts" using a specific rRNA reference FASTA.  ReadSABER’s schemas immediately show a large proportion of reads starting with the 3’-adapter (Ad3) where you would expect a genomic sequence (Supplemental Figure 3A shows an example for one sample), a clear and immediate indication of adapter dimers. We summed the fractions of all these schemas to get an estimation of the adapter dimer percentage. The results are nearly identical to the dimer estimates given in the paper (Lin's CCC = 0.99993) (Figure 2D).
+
+**Figure 2D**
+
+```{r figure2d}
+df1 <- fread("shortread_dimers/output/overview-shortread_dimers.tsv",sep="\t",header=T)
+
+# --- Pearson correlation ---
+r_val <- cor(df1$dimers_pct, df1$pct_Ad3, method = "pearson")
+r_label <- paste0("r = ", round(r_val, 5))
+r_val
+# [1] 0.9999501
+rc_val <- CCC(df1$dimers_pct, df1$pct_Ad3, na.rm = TRUE)$rho.c[1]
+# 1 0.4504851
+r_label <- paste0("CCC = ", round(rc_val, 5), "\nr = ", round(r_val, 5))
+
+# --- Plot ---
+ggplot(df1, aes(x = dimers_pct / 100, y = pct_Ad3 / 100,label=donor)) +
+  geom_abline(slope = 1, intercept = 0, color = "gray50",
+              linetype = "dashed", linewidth = 0.7) +
+  geom_point(size = 2.5, alpha = 0.7, color = "#66A61E") +
+  # Identity line (perfect agreement)
+  # Correlation label
+  annotate("text", x = min(df1$dimers_pct / 100), y = max(df1$pct_Ad3 / 100),
+           label = r_label, hjust = 0, vjust = 1,
+           size = 4.5, fontface = "bold", color = "#66A61E") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13),
+        axis.text.y = element_text(size = 13), 
+        axis.title = element_text(size = 13), 
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", hjust = 0.5)) +
+  scale_y_log10(labels = scales::percent) +
+  scale_x_log10(labels = scales::percent) +
+  xlab("\n% dimers (Maqueda et al.)") + 
+  ylab("% dimers (ReadSABER)") 
+```
+
+With ReadSABER, we can use the percentage of expected structures as a general measure of overall quality even in the presence of unknown artifacts. Maqueda et al. reported the percentage read loss (in processing) for all samples as a general measure of quality. To get a value comparable to this read loss, we count the percentage of reads in the ReadSABER analysis that do not have a desired structure, in this case those that do not start with a transcript sequence.
+
+Comparing these two approaches, we find they are correlated (r = 0.942), but that ReadSABER’s measure is significantly higher (Lin's CCC = 0.493) (Supplemental Figure 3B).
+
+**Supplemental Figure 3B**
+
+```{r supplemental-figure-3B}
+df <- fread("shortread_dimers/output/expected-shortread_dimers.tsv",sep="\t",header=T)
+
+# --- Pearson correlation ---
+r_val <- cor(df$read_loss_pct, df$expected_loss, method = "pearson")
+r_val
+# [1] 0.9432098
+rc_val <- CCC(df$read_loss_pct, df$expected_loss, na.rm = TRUE)$rho.c[1]
+# 1 0.4504851
+r_label <- paste0("if excluding rRNA\nCCC = ", round(rc_val, 3), "\nr = ", round(r_val, 3), "")
+
+rw_val <- cor(df$read_loss_pct, df$expectedwrRNA_loss, method = "pearson")
+rw_val
+# [1] 0.9955725
+rwc_val <- CCC(df$read_loss_pct, df$expectedwrRNA_loss, na.rm = TRUE)$rho.c[1]
+# 1 0.4504851
+rw_label <- paste0("if including rRNA\nCCC = ", round(rwc_val, 3), "\nr = ", round(rw_val, 3))
+
+# --- Plot ---
+ggplot(df, aes(x = 1 - (read_loss_pct / 100), y = 1 - (expected_loss / 100), label=donor)) +
+  geom_abline(slope = 1, intercept = 0, color = "gray50",
+              linetype = "dashed", linewidth = 0.7) +
+  geom_point(aes(y = 1 - (expectedwrRNA_loss / 100)),size = 2.5, alpha = 0.9, color = "#2C7BB6") +
+  geom_point(aes(y = 1 - (expected_loss / 100)), size = 2.5, alpha = 0.9, color = "#66A61E") +
+  geom_segment(
+  aes(xend = 1 - (read_loss_pct / 100),
+    y = 1 - (expected_loss / 100),
+    yend = 1 - (expectedwrRNA_loss / 100)
+  ),
+  linetype = "dashed",
+  color = "gray60",
+  linewidth = 0.5
+) +
+  annotate("text", x = min(1 - (df$read_loss_pct / 100)), y = max(1 - (df$expectedwrRNA_loss / 100)),
+           label = rw_label, hjust = 0, vjust = 2.2,
+           size = 4.5, fontface = "bold", color = "#2C7BB6") +
+  annotate("text", x = min(1 - (df$read_loss_pct / 100)), y = max(1 - (df$expectedwrRNA_loss / 100)),
+           label = r_label, hjust = 0, vjust = 1,
+           size = 4.5, fontface = "bold", color = "#66A61E") +
+  theme_minimal() +
+  theme(strip.text = element_text(size = 13),
+        axis.text.x = element_text(size = 13),
+        axis.text.y = element_text(size = 13), 
+        axis.title = element_text(size = 13), 
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", hjust = 0.5)) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(labels = scales::percent) +
+  xlab("\n% usable reads (Maqueda et al.)") + 
+  ylab("% usable reads (ReadSABER)\n") +
+  scale_fill_manual(values = color) 
+```
+
+This is because we ran ReadSABER using a separate rRNA reference. Although not useful for analysis, rRNA sequences are not removed during processing and thus are not counted in the read-loss measure as calculated by Maqueda and colleagues. The percentage of rRNA reads varies substantially between samples (23.56 ± 8.06). If we remove the rRNA reads from the unexpected category, the measures are very close (Lin's CCC = 0.997). Thus, ReadSABER can detect and quantify specific artifacts in short-read sequencing data as well as be used for general QC.

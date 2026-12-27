@@ -1,0 +1,34 @@
+dataset	readsaber	restrander	fdpmap_tso	count	percent
+sc_ont	complex_concat		0or1tso	222491	0.4989
+sc_ont	complex_concat		2tso	686631	1.5398
+sc_ont	complex_concat	RTP-RTP	0or1tso	18790	0.0421
+sc_ont	complex_concat	RTP-RTP	2tso	54055	0.1212
+sc_ont	complex_concat	TSO-TSO	0or1tso	28131	0.0631
+sc_ont	complex_concat	TSO-TSO	2tso	233885	0.5245
+sc_ont	complex_multi		2tso	185859	0.4168
+sc_ont	complex_multi	RTP-RTP	2tso	7116	0.016
+sc_ont	complex_multi	TSO-TSO	2tso	101352	0.2273
+sc_ont	known		0or1tso	15395042	34.5243
+sc_ont	known		2tso	265835	0.5962
+sc_ont	known	RTP-RTP	0or1tso	717246	1.6085
+sc_ont	known	RTP-RTP	2tso	13638	0.0306
+sc_ont	known	TSO-TSO	0or1tso	729762	1.6365
+sc_ont	known	TSO-TSO	2tso	259447	0.5818
+sc_ont	RTP-RTP		0or1tso	180569	0.4049
+sc_ont	RTP-RTP		2tso	245273	0.55
+sc_ont	RTP-RTP	RTP-RTP	0or1tso	29980	0.0672
+sc_ont	RTP-RTP	RTP-RTP	2tso	19192	0.043
+sc_ont	RTP-RTP	TSO-TSO	0or1tso	21685	0.0486
+sc_ont	RTP-RTP	TSO-TSO	2tso	18245	0.0409
+sc_ont	TSO-TSO		0or1tso	2665	0.006
+sc_ont	TSO-TSO		2tso	969658	2.1745
+sc_ont	TSO-TSO	RTP-RTP	0or1tso	32	0.0001
+sc_ont	TSO-TSO	RTP-RTP	2tso	30671	0.0688
+sc_ont	TSO-TSO	TSO-TSO	0or1tso	1721	0.0039
+sc_ont	TSO-TSO	TSO-TSO	2tso	2660375	5.9661
+sc_ont	unknown		0or1tso	19463382	43.6478
+sc_ont	unknown		2tso	179791	0.4032
+sc_ont	unknown	RTP-RTP	0or1tso	657961	1.4755
+sc_ont	unknown	RTP-RTP	2tso	7760	0.0174
+sc_ont	unknown	TSO-TSO	0or1tso	928306	2.0818
+sc_ont	unknown	TSO-TSO	2tso	255336	0.5726

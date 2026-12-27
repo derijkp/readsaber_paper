@@ -1,0 +1,43 @@
+dataset	readsaber	restrander_wunstranded	fdpmap_tso	count	percent
+PCB111	complex_concat		0or1tso	18447	0.2639
+PCB111	complex_concat		2tso	39380	0.5634
+PCB111	complex_concat	RTP-RTP	0or1tso	187	0.0027
+PCB111	complex_concat	RTP-RTP	2tso	1429	0.0204
+PCB111	complex_concat	TSO-TSO	0or1tso	861	0.0123
+PCB111	complex_concat	TSO-TSO	2tso	6841	0.0979
+PCB111	complex_concat	unstranded	0or1tso	182	0.0026
+PCB111	complex_concat	unstranded	2tso	185	0.0026
+PCB111	complex_multi		2tso	87	0.0012
+PCB111	complex_multi	RTP-RTP	2tso	3	0
+PCB111	complex_multi	TSO-TSO	2tso	213	0.003
+PCB111	complex_multi	unstranded	2tso	1	0
+PCB111	known		0or1tso	6134715	87.7638
+PCB111	known		2tso	169817	2.4294
+PCB111	known	RTP-RTP	0or1tso	1127	0.0161
+PCB111	known	RTP-RTP	2tso	41	0.0006
+PCB111	known	TSO-TSO	0or1tso	88274	1.2629
+PCB111	known	TSO-TSO	2tso	10182	0.1457
+PCB111	known	unstranded	0or1tso	19299	0.2761
+PCB111	known	unstranded	2tso	453	0.0065
+PCB111	RTP-RTP		0or1tso	1437	0.0206
+PCB111	RTP-RTP		2tso	1245	0.0178
+PCB111	RTP-RTP	RTP-RTP	0or1tso	5881	0.0841
+PCB111	RTP-RTP	RTP-RTP	2tso	53	0.0008
+PCB111	RTP-RTP	TSO-TSO	0or1tso	108	0.0015
+PCB111	RTP-RTP	TSO-TSO	2tso	79	0.0011
+PCB111	RTP-RTP	unstranded	0or1tso	48	0.0007
+PCB111	RTP-RTP	unstranded	2tso	3	0
+PCB111	TSO-TSO		0or1tso	19	0.0003
+PCB111	TSO-TSO		2tso	14989	0.2144
+PCB111	TSO-TSO	RTP-RTP	2tso	317	0.0045
+PCB111	TSO-TSO	TSO-TSO	0or1tso	10	0.0001
+PCB111	TSO-TSO	TSO-TSO	2tso	146171	2.0911
+PCB111	TSO-TSO	unstranded	2tso	106	0.0015
+PCB111	unknown		0or1tso	316285	4.5248
+PCB111	unknown		2tso	1716	0.0245
+PCB111	unknown	RTP-RTP	0or1tso	8747	0.1251
+PCB111	unknown	RTP-RTP	2tso	27	0.0004
+PCB111	unknown	TSO-TSO	0or1tso	689	0.0099
+PCB111	unknown	TSO-TSO	2tso	25	0.0004
+PCB111	unknown	unstranded	0or1tso	347	0.005
+PCB111	unknown	unstranded	2tso	3	0

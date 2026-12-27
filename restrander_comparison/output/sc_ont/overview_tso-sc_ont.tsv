@@ -1,0 +1,9 @@
+dataset	readsaber_tso	restrander_tso	fdpmap_tso	count	percent
+sc_ont	other	other	0or1tso	36444180	84.6484
+sc_ont	other	other	2tso	731489	1.699
+sc_ont	other	TSO-TSO	0or1tso	1679753	3.9015
+sc_ont	other	TSO-TSO	2tso	533028	1.2381
+sc_ont	TSO-TSO	other	0or1tso	2697	0.0063
+sc_ont	TSO-TSO	other	2tso	1000329	2.3235
+sc_ont	TSO-TSO	TSO-TSO	0or1tso	1721	0.004
+sc_ont	TSO-TSO	TSO-TSO	2tso	2660375	6.1792

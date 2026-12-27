@@ -1,0 +1,9 @@
+dataset	readsaber_tso	restrander_tso	fdpmap_tso	count	percent
+PCB111	other	other	0or1tso	6487886	93.7256
+PCB111	other	other	2tso	173358	2.5044
+PCB111	other	TSO-TSO	0or1tso	89071	1.2867
+PCB111	other	TSO-TSO	2tso	10286	0.1486
+PCB111	TSO-TSO	other	0or1tso	19	0.0003
+PCB111	TSO-TSO	other	2tso	15412	0.2226
+PCB111	TSO-TSO	TSO-TSO	0or1tso	10	0.0001
+PCB111	TSO-TSO	TSO-TSO	2tso	146171	2.1116
